@@ -311,6 +311,10 @@ static Token* lexer_parse_identifier_or_keyword(const StringView buffer)
 		return tok_create_keyword(TT_K_WHILE, id.size);
 	else if (sv_equal(id, sv_create("for")))
 		return tok_create_keyword(TT_K_FOR, id.size);
+	else if (sv_equal(id, sv_create("extern")))
+		return tok_create_keyword(TT_K_EXTERN, id.size);
+	else if (sv_equal(id, sv_create("from")))
+		return tok_create_keyword(TT_K_FROM, id.size);
 
 	return tok_create_identifier(id);
 }

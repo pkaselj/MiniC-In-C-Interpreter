@@ -292,8 +292,21 @@ typedef struct _symbol
 {
 	String sym_id;
 	const char* sym_entry_point;
-	List* locals; // List<local*>, list of local variables
-	List* retjmps; // List<retjmp*> list of addresses that jump to fn epilogue
+	BOOL bLocal;
+	union
+	{
+		struct
+		{
+			List* locals; // List<local*>, list of local variables
+			List* retjmps; // List<retjmp*> list of addresses that jump to fn epilogue
+		} local;
+
+		struct 
+		{
+			HMODULE hModule;
+		} external;
+	} u;
+
 } symbol;
 
 typedef struct _executable
@@ -345,8 +358,21 @@ void __jit_symbol_dtor(void* sym)
 	symbol* sym2 = (symbol*)sym;
 	sv_free(sym2->sym_id);
 	sym2->sym_entry_point = NULL;
-	list_free(sym2->locals);
-	list_free(sym2->retjmps);
+
+	if (sym2->bLocal)
+	{
+		if (sym2->u.local.locals)
+			list_free(sym2->u.local.locals);
+
+		if (sym2->u.local.retjmps)
+			list_free(sym2->u.local.retjmps);
+	}
+	else
+	{
+		if(sym2->u.external.hModule)
+			FreeLibrary(sym2->u.external.hModule);
+	}
+
 	free(sym2);
 }
 
@@ -360,8 +386,50 @@ NONOWNING symbol* _jit_exe_register_symbol(executable* exe, const StringView sym
 	assert(sym);
 	sym->sym_entry_point = exe->current_pos;
 	sym->sym_id = sv_create_copy(sym_id);
-	sym->locals = list_create();
-	sym->retjmps = list_create();
+	sym->bLocal = TRUE;
+	sym->u.local.locals = list_create();
+	sym->u.local.retjmps = list_create();
+
+	ListNode* n = list_create_node(sym, __jit_symbol_dtor);
+	list_push(exe->symbol_table, n);
+
+	return sym; // NONOWNING ref
+}
+
+NONOWNING symbol* _jit_exe_register_extern_symbol(executable* exe, const StringView sym_id, const StringView lib_id)
+{
+	assert(exe);
+	assert(exe->symbol_table);
+
+	symbol* sym = (symbol*)malloc(sizeof(symbol));
+	assert(sym);
+
+	//sym->sym_entry_point = exe->current_pos;
+	sym->sym_id = sv_create_copy(sym_id);
+	sym->bLocal = FALSE;
+
+	// BEGIN Load external symbol
+	sym->u.external.hModule = LoadLibrary(lib_id.data);
+	if (sym->u.external.hModule == NULL)
+	{
+		DWORD dwError = GetLastError();
+		LogError("_jit_exe_register_extern_symbol() - Could not load module: [%.*s] - Win32 Error [%lu]\n", lib_id.size, lib_id.data, dwError);
+		return NULL; // Exit() ? TODO
+	}
+
+	sym->sym_entry_point = (const char*)GetProcAddress(sym->u.external.hModule, sym_id.data);
+	if (sym->sym_entry_point == NULL)
+	{
+		DWORD dwError = GetLastError();
+		LogError("_jit_exe_register_extern_symbol() - Could not load symbol: [%.*s] from module: [%.*s] - Win32 Error [%lu]\n",
+			sym_id.size, sym_id.data,
+			lib_id.size, lib_id.data,
+			dwError);
+		return NULL; // Exit() ? TODO
+	}
+
+	// END Load extenal symbol
+
 
 	ListNode* n = list_create_node(sym, __jit_symbol_dtor);
 	list_push(exe->symbol_table, n);
@@ -406,7 +474,7 @@ NONOWNING retjmp* _jit_exe_register_return_point(executable* exe, uint32_t* rip_
 {
 	assert(exe);
 	assert(exe->current_symbol);
-	assert(exe->current_symbol->retjmps);
+	assert(exe->current_symbol->u.local.retjmps);
 
 	assert(rip_base);
 	assert(jmp_placeholder);
@@ -418,7 +486,7 @@ NONOWNING retjmp* _jit_exe_register_return_point(executable* exe, uint32_t* rip_
 	jmp->jmp_placeholder = jmp_placeholder;
 
 	ListNode* n = list_create_node(jmp, __jit_retjmp_dtor);
-	list_push(exe->current_symbol->retjmps, n);
+	list_push(exe->current_symbol->u.local.retjmps, n);
 
 	return jmp; // NONWONING ref
 }
@@ -427,11 +495,11 @@ void _jit_exe_recalculate_return_jumps(executable* exe, uint32_t* fn_epilogue_ad
 {
 	assert(exe);
 	assert(exe->current_symbol);
-	assert(exe->current_symbol->retjmps);
+	assert(exe->current_symbol->u.local.retjmps);
 	assert(fn_epilogue_addr);
 
 	retjmp* var = NULL;
-	ListConstIterator* it = list_create_iterator(exe->current_symbol->retjmps);
+	ListConstIterator* it = list_create_iterator(exe->current_symbol->u.local.retjmps);
 	for (; list_iterator_valid(it); list_iterator_advance(it))
 	{
 		var = list_iterator_get(it);
@@ -448,7 +516,7 @@ NONOWNING local* _jit_exe_allocate_local_variable(executable* exe, StringView id
 {
 	assert(exe);
 	assert(exe->current_symbol);
-	assert(exe->current_symbol->locals);
+	assert(exe->current_symbol->u.local.locals);
 
 	// TODO: Check if it exists first
 
@@ -464,11 +532,11 @@ NONOWNING local* _jit_exe_allocate_local_variable(executable* exe, StringView id
 		loc->loc_id = sv_create_empty();
 	}
 
-	size_t var_count = list_size(exe->current_symbol->locals);
+	size_t var_count = list_size(exe->current_symbol->u.local.locals);
 	loc->rbp_offset = (var_count + 1) * 8; // Starts on 8 (first var is [rbp - 8], assumes all vars are 64-bit
 
 	ListNode* n = list_create_node(loc, __jit_local_dtor);
-	list_push(exe->current_symbol->locals, n);
+	list_push(exe->current_symbol->u.local.locals, n);
 
 	return loc; // NONWONING ref
 }
@@ -478,7 +546,7 @@ NONOWNING local* _jit_exe_get_local_variable(executable* exe, StringView id)
 {
 	assert(exe);
 	assert(exe->current_symbol);
-	assert(exe->current_symbol->locals);
+	assert(exe->current_symbol->u.local.locals);
 
 	if (sv_is_empty(id))
 	{
@@ -486,7 +554,7 @@ NONOWNING local* _jit_exe_get_local_variable(executable* exe, StringView id)
 	}
 
 	local* var = NULL;
-	ListConstIterator* it = list_create_iterator(exe->current_symbol->locals);
+	ListConstIterator* it = list_create_iterator(exe->current_symbol->u.local.locals);
 	for (; list_iterator_valid(it); list_iterator_advance(it))
 	{
 		var = list_iterator_get(it);
@@ -524,14 +592,36 @@ const char* _jit_exe_get_function_entry_point(executable* exe, const StringView 
 	return sym_entry;
 }
 
+NONOWNING symbol* _jit_exe_get_function_info(executable* exe, const StringView sym_id)
+{
+	assert(exe);
+	assert(!sv_is_empty(sym_id));
+
+	symbol* sym_return = NULL;
+
+	ListConstIterator* it = list_create_iterator(exe->symbol_table);
+	for (; list_iterator_valid(it); list_iterator_advance(it))
+	{
+		symbol* sym = (symbol*)list_iterator_get(it);
+		if (sv_equal(sym_id, sym->sym_id))
+		{
+			sym_return = sym;
+			break;
+		}
+	}
+	list_free_iterator(it);
+
+	return sym_return;
+}
+
 size_t _jit_exe_get_size_of_local_variables(executable* exe)
 {
 	assert(exe);
 	assert(exe->current_symbol);
-	assert(exe->current_symbol->locals);
+	assert(exe->current_symbol->u.local.locals);
 
 	// Return 8 Bytes for each local variable
-	return 8 * list_size(exe->current_symbol->locals);
+	return 8 * list_size(exe->current_symbol->u.local.locals);
 }
 
 void _jit_exe_dump_symbol_table(executable* exe)
@@ -551,13 +641,16 @@ void _jit_exe_dump_symbol_table(executable* exe)
 			sym->sym_entry_point,
 			(sym->sym_entry_point - exe->page_base));
 		
-		ListConstIterator* it_loc = list_create_iterator(sym->locals);
-		for (size_t j = 0; list_iterator_valid(it_loc); list_iterator_advance(it_loc), j++)
+		if (sym->bLocal)
 		{
-			local* loc = (local*)list_iterator_get(it_loc);
-			printf("\tLocal: [%.*s] - RBP offset: [-%u / -0x%X]\n", (int)loc->loc_id.size, loc->loc_id.data, loc->rbp_offset, loc->rbp_offset);
+			ListConstIterator* it_loc = list_create_iterator(sym->u.local.locals);
+			for (size_t j = 0; list_iterator_valid(it_loc); list_iterator_advance(it_loc), j++)
+			{
+				local* loc = (local*)list_iterator_get(it_loc);
+				printf("\tLocal: [%.*s] - RBP offset: [-%u / -0x%X]\n", (int)loc->loc_id.size, loc->loc_id.data, loc->rbp_offset, loc->rbp_offset);
+			}
+			list_free_iterator(it_loc);
 		}
-		list_free_iterator(it_loc);
 	}
 	list_free_iterator(it);
 	printf("====== [            ] ======\n");
@@ -1254,8 +1347,8 @@ void _jit_compile_function_call_expression(AstNode* tree, executable* exe)
 	assert(tree);
 	assert(tree->type == AST_FN_CALL_EXPR);
 
-	const char* sym_entry = _jit_exe_get_function_entry_point(exe, tree->u.fn_call.symbol->u.string.value);
-	if (!sym_entry)
+	symbol* sym = _jit_exe_get_function_info(exe, tree->u.fn_call.symbol->u.string.value);
+	if (!sym)
 	{
 		StringView id = tree->u.fn_call.symbol->u.string.value;
 		LogError("[JIT] :: _jit_compile_function_call_expression() - could not find symbol [%.*s]\n",
@@ -1343,7 +1436,17 @@ void _jit_compile_function_call_expression(AstNode* tree, executable* exe)
 
 	list_free(arg_locals);
 
-	_amd64_util_emit_call_rel32_from_abs(exe, sym_entry);
+	// Use rel32 near call for local functions
+	// and r64 far call for external functions
+	if (sym->bLocal)
+	{
+		_amd64_util_emit_call_rel32_from_abs(exe, sym->sym_entry_point);
+	}
+	else
+	{
+		_amd64_emit_mov_r64_imm64(exe, REG_RAX, sym->sym_entry_point);
+		_amd64_emit_call_r64_near(exe, REG_RAX);
+	}
 
 	// Restore shadow space
 	_amd64_emit_add_r64_imm32(exe, REG_RSP, arg_stack_space);
@@ -1570,7 +1673,7 @@ void _jit_compile_statement(AstNode* tree, executable* exe)
 	}
 }
 
-void _jit_compile_function_definition(AstNode* tree, executable* exe)
+void _jit_compile_local_function_definition(AstNode* tree, executable* exe)
 {
 	assert(exe);
 	assert(tree);
@@ -1669,6 +1772,18 @@ void _jit_compile_function_definition(AstNode* tree, executable* exe)
 	exe->current_symbol = old_sym;
 }
 
+void _jit_compile_extern_function_declaration(AstNode* tree, executable* exe)
+{
+	assert(exe);
+	assert(tree);
+	assert(tree->type == AST_FN_EXT_DECL);
+
+	(void)_jit_exe_register_extern_symbol(
+		exe,
+		tree->u.ext_fn_decl.symbol->u.string.value,
+		tree->u.ext_fn_decl.library->u.string.value);
+}
+
 void _jit_compile_program(AstNode* tree, executable* exe)
 {
 	assert(tree->type == AST_S);
@@ -1679,7 +1794,21 @@ void _jit_compile_program(AstNode* tree, executable* exe)
 	for (;list_iterator_valid(it); list_iterator_advance(it))
 	{
 		AstNode* stmt = (AstNode*)list_iterator_get(it);
-		_jit_compile_function_definition(stmt, exe);
+		if (stmt->type == AST_FN_DEF_STMT)
+		{
+			_jit_compile_local_function_definition(stmt, exe);
+		}
+		else if (stmt->type == AST_FN_EXT_DECL)
+		{
+			_jit_compile_extern_function_declaration(stmt, exe);
+		}
+		else
+		{
+			LogError("[JIT] :: _jit_compile_program() - Unknown AST tree node type in function declaration block! Type = [%d / %s]\n",
+				stmt->type,
+				GetAstNodeTypeString(stmt->type));
+			return; // TODO: Exit()
+		}
 	}
 	list_free_iterator(it);
 

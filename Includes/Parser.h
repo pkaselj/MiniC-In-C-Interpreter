@@ -25,6 +25,7 @@ typedef enum AstNodeType
 	AST_WHILE_STMT,
 	AST_BLOCK_STMT,
 	AST_FN_DEF_STMT,
+	AST_FN_EXT_DECL,
 } AstNodeType;
 
 struct AstNode
@@ -115,6 +116,13 @@ struct AstNode
 			List* params;
 			struct AstNode* block;
 		} fn_def;
+
+		struct
+		{
+			struct AstNode* symbol;
+			List* params;
+			struct AstNode* library;
+		} ext_fn_decl;
 
 		struct
 		{

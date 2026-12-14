@@ -259,6 +259,19 @@ static AstNode* ast_create_fn_def(
 	return node;
 }
 
+static AstNode* ast_create_ext_fn_decl(
+	TRANSFER AstNode* symbol,
+	TRANSFER List* params,
+	TRANSFER AstNode* library)
+{
+	AstNode* node = _ast_create_empty();
+	node->type = AST_FN_EXT_DECL;
+	node->u.ext_fn_decl.library = library;
+	node->u.ext_fn_decl.params = params;
+	node->u.ext_fn_decl.symbol = symbol;
+	return node;
+}
+
 static AstNode* ast_create_program(TRANSFER List* fn_defs, TRANSFER List* statements)
 {
 	AstNode* node = _ast_create_empty();
@@ -454,6 +467,23 @@ static void _ast_fn_definition_free(AstNode* node)
 	free(node);
 }
 
+static void _ast_fn_extern_declaration_free(AstNode* node)
+{
+	assert(node);
+	assert(node->type == AST_FN_EXT_DECL);
+
+	ast_node_free(node->u.ext_fn_decl.symbol);
+	node->u.ext_fn_decl.symbol = NULL;
+
+	list_free(node->u.ext_fn_decl.params);
+	node->u.ext_fn_decl.params = NULL;
+
+	ast_node_free(node->u.ext_fn_decl.library);
+	node->u.ext_fn_decl.library = NULL;
+
+	free(node);
+}
+
 static void _ast_program_free(AstNode* node)
 {
 	assert(node);
@@ -520,6 +550,9 @@ static void ast_node_free(AstNode* node)
 	case AST_FN_DEF_STMT:
 		_ast_fn_definition_free(node);
 		break;
+	case AST_FN_EXT_DECL:
+		_ast_fn_extern_declaration_free(node);
+		break;
 	default:
 		free(node);
 		LogError("Parser: Could not find node destructor for type %d\n", node->type);
@@ -547,6 +580,7 @@ static AstNode* parse_while_stmt(ListConstIterator* iter);
 static AstNode* parse_if_stmt(ListConstIterator* iter);
 static AstNode* parse_statement(ListConstIterator* iter);
 static AstNode* parse_fn_def(ListConstIterator* iter);
+static AstNode* parse_ext_fn_decl(ListConstIterator* iter);
 static AstNode* parse_program(ListConstIterator* iter);
 
 // Definitions
@@ -824,6 +858,29 @@ static AstNode* parse_statement(ListConstIterator* iter)
 	return expr;
 }
 
+static AstNode* parse_ext_fn_decl(ListConstIterator* iter)
+{
+	_parser_expect(iter, TT_K_EXTERN);
+	_parser_expect(iter, TT_K_FN);
+	Token* symbol = _parser_expect(iter, TT_ID);
+	AstNode* sym_node = ast_create_identifier(symbol->value.as_string);
+	_parser_expect(iter, TT_O_PAREN);
+	List* params = list_create();
+	Token* token;
+	while ((token = _parser_peek(iter)) && token->type != TT_C_PAREN)
+	{
+		Token* param = _parser_expect(iter, TT_ID);
+		AstNode* param_node = ast_create_identifier(param->value.as_string);
+		list_push(params, list_create_node(param_node, ast_node_free));
+		_parser_match(iter, TT_K_COMMA);
+	}
+	_parser_expect(iter, TT_C_PAREN);
+	_parser_expect(iter, TT_K_FROM);
+	Token* library = _parser_expect(iter, TT_STRING);
+	AstNode* lib_node = ast_create_string(library->value.as_string);
+	return ast_create_ext_fn_decl(sym_node, params, lib_node);
+}
+
 static AstNode* parse_fn_def(ListConstIterator* iter)
 {
 	_parser_expect(iter, TT_K_FN);
@@ -850,6 +907,15 @@ static AstNode* parse_program(ListConstIterator* iter)
 	List* fn_defs = list_create(); // List<AstNode*>
 
 	Token* token;
+	while ((token = _parser_peek(iter)) && token->type == TT_K_EXTERN)
+	{
+		AstNode* node = parse_ext_fn_decl(iter);
+
+		assert(node);
+		assert(node->type == AST_FN_EXT_DECL);
+
+		list_push(fn_defs, list_create_node(node, ast_node_free));
+	}
 	while ((token = _parser_peek(iter)) && token->type == TT_K_FN)
 	{
 		AstNode* node = parse_fn_def(iter);

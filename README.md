@@ -42,6 +42,7 @@ The project includes an experimental Just-In-Time (JIT) compilation stage writte
   - Windows x64 ABI calling convention support:
     - **32-byte shadow space (home space)** allocation on the stack before calls.
     - **16-byte stack frame alignment** maintenance across call boundaries.
+  - Calling external Win32 functions `extern Beep(dwFrequency, dwDurationMs) from "Kernel32.dll"`
 
 ### Roadmap & Planned Features
 - [x] Signed division (`idiv`) with `cdq` sign extension and remainder handling.
@@ -58,7 +59,7 @@ The project includes an experimental Just-In-Time (JIT) compilation stage writte
 - [x] Function calls and ABI stack alignment.
 - [x] Local variables and frame pointer relative displacement (`[rbp - offset]`).
 - [x] Passing arguments to functions
-- [ ] Calling external C DLLs
+- [x] Calling external C DLLs
 - [x] `return` statements
 
 ## Grammar EBNF
@@ -67,15 +68,17 @@ Currently implemented grammar EBNF:
 
 ```bnf
 
-<S> ::= <func_def>* <stmt>*
+<S> ::= <extern_fn_def>* *<local_fn_def>* <stmt>*
 
 <arg_list> ::= <expr> ("," <expr>)*
 <param_list> ::= <id> ("," <id>)*
 
-<func_def> ::= "function" <id> "(" <param_list>? ")" <block>
+<local_fn_def> ::= <func_decl> <block>
+<extern_fn_def> ::= "extern" <func_decl> "from" <string>
+<func_decl> ::= "function" <id> "(" <param_list>? ")"
 
 <stmt> ::= <expr> ";" | <if_stmt> | <while_stmt> | <for_stmt> | <ret_stmt>
-<ret_stmt> ::= "return" (<expr>?) ";"
+<ret_stmt> ::= "return" <expr>? ";"
 <if_stmt> ::= "if" "(" <expr> ")" <block> ( "else" <block> )?
 <while_stmt> ::= "while" "(" <expr> ")" <block>
 <for_stmt> ::= "for" "(" <expr>? ";" <expr>? ";" <expr>? ")" <block>
@@ -730,6 +733,7 @@ Code examples can be found in [./examples](./examples).
   - [Collatz Conjecture](./Examples/Collatz.mc) - Counts the number of steps required for number `n` according to the Collatz Conjecture
   - [Integer Inverse](./Examples/IntInv.mc) - Integer inverses a number e.g. 12345 becomes 54321
   - [Modulo Exponent](./Examples/ModExp.mc) - Efficiently counts the following iterative expression: $b^{n} \mod {m} = ((b \mod {m}) (b^{n-1} \mod {m})) \mod {m}$
+  - [Beep](./Examples/Beep.mc) - Calls an external, Win32 function `BOOL Beep(DWORD dwFrequency, DWORD dwDurationMs)` dynamically loaded from `Kernel32.dll`
 
 #### Example: Modulo Exponent
 
@@ -759,6 +763,22 @@ function main()
 }
 
 main();
+```
+
+#### Example: Beep
+
+```
+# Calls Win32 function Beep()
+
+extern function Beep(frequency, duration) from "Kernel32.dll"
+
+function main()
+{
+    Beep(750, 2000);
+}
+
+main();
+
 ```
 
 ## Using the Interpreter

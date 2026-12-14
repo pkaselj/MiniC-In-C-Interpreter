@@ -36,6 +36,8 @@ typedef enum LexTokenType
     TT_K_FOR,
     TT_K_ELSE,
     TT_K_WHILE,
+    TT_K_EXTERN,
+    TT_K_FROM,
     TT_K_COMMA,    // ,
     TT_O_PAREN,    // (
     TT_C_PAREN,    // )

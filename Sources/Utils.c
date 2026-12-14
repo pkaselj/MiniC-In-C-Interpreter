@@ -188,6 +188,8 @@ const char* GetLexTokenTypeString(enum LexTokenType type)
 	case TT_K_ELSE: return "TT_K_ELSE";
 	case TT_K_WHILE: return "TT_K_WHILE";
 	case TT_K_COMMA: return "TT_K_COMMA";
+	case TT_K_EXTERN: return "TT_K_EXTERN";
+	case TT_K_FROM: return "TT_K_FROM";
 	case TT_O_PAREN: return "TT_O_PAREN";
 	case TT_C_PAREN: return "TT_C_PAREN";
 	case TT_O_BRACE: return "TT_O_BRACE";
@@ -271,6 +273,7 @@ const char* GetAstNodeTypeString(enum AstNodeType type)
 	case AST_WHILE_STMT: return "AST_WHILE_STMT";
 	case AST_BLOCK_STMT: return "AST_BLOCK_STMT";
 	case AST_FN_DEF_STMT: return "AST_FN_DEF_STMT";
+	case AST_FN_EXT_DECL: return "AST_FN_EXT_DECL";
 
 	default: return "<UNKNOWN>";
 	}
